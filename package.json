@@ -1,0 +1,60 @@
+{
+  "name": "ha-terminal-assistant",
+  "version": "1.0.0",
+  "description": "Talk to your Home Assistant from your Terminal. This tiny CLI lets you connect to your Home Assistant, send intents, and chat interactively, right from the command line. Once registered, the ha command is available everywhere on your machine.",
+  "main": "index.js",
+  "type": "module",
+  "bin": {
+    "ha": "bin/ha-ctl.js"
+  },
+  "scripts": {
+    "connect": "node index.js",
+    "register": "node bin/registerHa.js",
+    "test": "mocha --reporter spec \"test/**/*.test.js\""
+  },
+  "keywords": [
+    "home-assistant",
+    "homeassistant",
+    "ha",
+    "home-automation",
+    "smart-home",
+    "iot",
+    "automation",
+    "cli",
+    "terminal",
+    "command-line",
+    "assistant",
+    "voice-assistant",
+    "chat",
+    "intents",
+    "websocket",
+    "node",
+    "nodejs",
+    "pnpm",
+    "yarn",
+    "npm"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/orangecoding/ha-terminal-assistant.git"
+  },
+  "author": "Christian Kellner",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/orangecoding/ha-terminal-assistant/issues"
+  },
+  "engines": {
+    "node": ">=22.0.0",
+    "npm": ">=7.0.0"
+  },
+  "homepage": "https://github.com/orangecoding/ha-terminal-assistant#readme",
+  "dependencies": {
+    "chalk": "^5.6.2",
+    "dotenv": "^17.2.3",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "chai": "^6.2.1",
+    "mocha": "^11.7.5"
+  }
+}
