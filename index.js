@@ -14,9 +14,12 @@ import { fileURLToPath } from 'node:url';
  * interactively or as a one‑off command.
  *
  * Environment variables:
- * - HATOKEN: Long‑lived access token for Home Assistant.
- * - HAURL: Host:port of the Home Assistant server (without protocol), e.g. 192.168.1.10:8123
- * - SPINNER: If set to "0", disables the progress spinner.
+ * - HATOKEN:   Long‑lived access token for Home Assistant (required).
+ * - HAURL:     Host and port of the Home Assistant server, e.g. 192.168.1.10:8123
+ *              May optionally include a ws:// or wss:// prefix; the prefix is
+ *              stripped and the protocol is determined by HASECURE instead.
+ * - HASECURE:  Set to "1" or "true" to connect over wss:// (TLS). Default: ws://.
+ * - SPINNER:   Set to "0" to disable the progress spinner.
  *
  * This file uses plain WebSocket messages compatible with the Assist pipeline.
  */
@@ -225,12 +228,24 @@ export function onMessage(ws, rawMessage) {
         }
     } else if (
         messageData.type === 'event' &&
-        messageData.event &&
-        messageData.event.type === 'intent-end'
+        messageData.event?.type === 'intent-end'
     ) {
-        const speechText =
-            messageData.event.data.intent_output.response.speech.plain.speech;
-        conversationId = messageData.event.data.intent_output.conversation_id;
+        // Use optional chaining throughout to avoid crashes on unexpected shapes.
+        const intentOutput = messageData.event?.data?.intent_output;
+        const speechText = intentOutput?.response?.speech?.plain?.speech;
+        const newConversationId = intentOutput?.conversation_id;
+
+        if (!speechText) {
+            if (spinner && spinner.isActive()) spinner.fail('Error');
+            logError('Received unexpected intent-end response (no speech text).');
+            if (pendingResolve) {
+                pendingResolve();
+                pendingResolve = null;
+            }
+            return;
+        }
+
+        if (newConversationId) conversationId = newConversationId;
 
         if (spinner && spinner.isActive()) spinner.stop('Done');
         logBot(speechText);
@@ -288,27 +303,81 @@ export function startInteractiveMode(ws) {
     loop();
 }
 
+/**
+ * Parse and normalise the HAURL environment variable.
+ * Accepts bare `host:port` or URLs prefixed with ws://, wss://, http://, https://.
+ * Returns just the `host:port` portion (protocol is determined separately).
+ * @param {string} raw - Raw value from HAURL env var.
+ * @returns {string} Normalised `host:port` string.
+ * @throws {Error} If the value is not a valid host:port after stripping prefixes.
+ */
+export function parseHaUrl(raw) {
+    // Strip any protocol prefix the user may have included.
+    const stripped = raw.replace(/^(wss?|https?):\/\//i, '');
+
+    // Strip any trailing path (e.g. if the user pasted a full URL)
+    const hostPort = stripped.split('/')[0];
+
+    // Validate: must be host:port with a numeric port in range 1–65535.
+    const match = hostPort.match(/^([^:]+):(\d+)$/);
+    if (!match) {
+        throw new Error(
+            `HAURL "${raw}" is not a valid host:port value. ` +
+            'Expected format: 192.168.1.10:8123'
+        );
+    }
+    const port = Number(match[2]);
+    if (port < 1 || port > 65535) {
+        throw new Error(`HAURL port ${port} is out of range (1–65535).`);
+    }
+
+    return hostPort;
+}
+
 export function main() {
     const haToken = process.env.HATOKEN;
-    const haUrl = process.env.HAURL;
+    const haUrlRaw = process.env.HAURL;
+    const haSecure = ['1', 'true'].includes(
+        String(process.env.HASECURE ?? '').toLowerCase()
+    );
 
-    if (!haToken || !haUrl) {
-        logError('HATOKEN or HAURL is not set in the .env file');
+    if (!haToken) {
+        logError(
+            'HATOKEN is not set. Create a long-lived access token in Home Assistant ' +
+            'under your profile → Security → Long-lived access tokens.'
+        );
         process.exit(1);
     }
 
-    const ws = new WebSocket(`ws://${haUrl}/api/websocket`, {
-        headers: {
-            Authorization: `Bearer ${haToken}`
-        }
-    });
+    if (!haUrlRaw) {
+        logError('HAURL is not set. Example: HAURL=192.168.1.10:8123');
+        process.exit(1);
+    }
+
+    let haUrl;
+    try {
+        haUrl = parseHaUrl(haUrlRaw);
+    } catch (err) {
+        logError(err.message);
+        process.exit(1);
+    }
+
+    const protocol = haSecure ? 'wss' : 'ws';
+
+    let ws;
+    try {
+        ws = new WebSocket(`${protocol}://${haUrl}/api/websocket`);
+    } catch (err) {
+        logError(`Failed to create WebSocket connection: ${err.message}`);
+        process.exit(1);
+    }
 
     ws.on('message', message => onMessage(ws, message));
     ws.on('error', error => {
         logError(error.message || String(error));
     });
     ws.on('close', () => {
-        // Silent close, the exitHandler handles explicit exits
+        // Silent close; exitHandler handles explicit exits.
     });
 
     process.on('SIGINT', () => {
@@ -321,4 +390,4 @@ if (isDirectRun) {
     main();
 }
 
-export default { main, createSpinner, generateMessageId, onMessage, sendAssistIntent };
+export default { main, createSpinner, generateMessageId, onMessage, sendAssistIntent, parseHaUrl };

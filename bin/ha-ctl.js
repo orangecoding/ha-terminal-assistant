@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import { spawn, execSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
-import chalk from 'chalk';
+import { isCmdAvailable, fatal, resolveRuntime } from './runtime.js';
 
 /**
  * HA Terminal Assistant – command wrapper.
@@ -26,65 +26,13 @@ function resolveProjectRoot() {
 }
 
 /**
- * Check whether a command is available on PATH.
- * @param {string} cmd
- * @returns {boolean}
- */
-export function isCmdAvailable(cmd) {
-  try {
-    if (process.platform === 'win32') {
-      execSync(`where ${cmd}`, { stdio: 'ignore' });
-    } else {
-      execSync(`command -v ${cmd}`, { stdio: 'ignore', shell: '/bin/bash' });
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
  * Resolve runtime from environment or auto-detect (pnpm → yarn → npm).
- * @returns {('pnpm'|'yarn'|'npm')}
+ * Re-exported so the test suite can import it from this module directly.
  */
-export function getRuntime(checkAvail = isCmdAvailable) {
-  const val = (process.env.RUNTIME || '').toLowerCase();
-  const allowed = new Set(['pnpm', 'yarn', 'npm']);
-  if (val && allowed.has(val)) {
-    if (!checkAvail(val)) fatal(`Selected runtime "${val}" is not installed on your system.`);
-    return val;
-  }
-  // Auto-detect preference order
-  const order = ['pnpm', 'yarn', 'npm'];
-  for (const r of order) if (checkAvail(r)) return r;
-  fatal('No supported JavaScript runtime found (pnpm, yarn, npm).');
-}
-
-/**
- * Print a styled fatal error and exit the process.
- * @param {string} message
- */
-export function fatal(message) {
-  const header = '┌──────────────────────────────────────────┐';
-  const title  = '│           ⚠ Runtime Not Found ⚠          │';
-  const sep    = '├──────────────────────────────────────────┤';
-  const body   = `│ ${message.padEnd(40, ' ')} │`;
-  const empty  = '│                                          │';
-  const advise = '│ Please install one of: pnpm, yarn, npm   │';
-  const footer = '└──────────────────────────────────────────┘';
-
-  console.error('\n' + chalk.redBright(header));
-  console.error(chalk.redBright(title));
-  console.error(chalk.redBright(sep));
-  console.error(chalk.redBright(body));
-  console.error(chalk.redBright(empty));
-  console.error(chalk.redBright(advise));
-  console.error(chalk.redBright(footer));
-  process.exit(1);
-}
+export { isCmdAvailable, fatal };
+export const getRuntime = resolveRuntime;
 
 export function main(argv = process.argv) {
-  // Support both historical and current env var names
   const projectRoot = resolveProjectRoot();
 
   if (!projectRoot) {
@@ -121,8 +69,6 @@ export function main(argv = process.argv) {
 
   const runtime = getRuntime();
 
-  // Run the chosen script inside the configured project root using selected runtime.
-  let bin = runtime;
   let runArgs;
   if (runtime === 'pnpm') {
     runArgs = ['run', cmd, ...args];
@@ -133,7 +79,7 @@ export function main(argv = process.argv) {
     runArgs = ['run', cmd, ...args];
   }
 
-  const child = spawn(bin, runArgs, { stdio: 'inherit', cwd: projectRoot });
+  const child = spawn(runtime, runArgs, { stdio: 'inherit', cwd: projectRoot });
   child.on('exit', code => process.exit(code ?? 0));
 }
 
