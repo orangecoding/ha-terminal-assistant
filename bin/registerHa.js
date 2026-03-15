@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { execSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import dotenv from 'dotenv';
-import chalk from 'chalk';
+import { isCmdAvailable, fatal, resolveRuntime } from './runtime.js';
 
 /**
  * HA Terminal Assistant – registration helper.
@@ -33,90 +33,38 @@ function ensurePkgJson(cwd) {
 }
 
 /**
- * 1. Persist environment variable to the user shell.
- *    Works for bash, zsh, fish (fallback to .profile).
+ * Persist HA_CTL_PROJECT_ROOT to the user's shell profile.
+ * Uses fs.appendFileSync to avoid any shell injection risk.
+ * @param {string} cwd - Absolute path to the project root.
  */
 function persistProjectRoot(cwd) {
   const shell = process.env.SHELL || '';
-  const envVar = `export HA_CTL_PROJECT_ROOT="${cwd}"`;
   let profilePath;
 
-  if (shell.includes('zsh')) profilePath = `${os.homedir()}/.zshrc`;
-  else if (shell.includes('bash')) profilePath = `${os.homedir()}/.bashrc`;
-  else if (shell.includes('fish')) profilePath = `${os.homedir()}/.config/fish/config.fish`;
-  else profilePath = `${os.homedir()}/.profile`;
+  if (shell.includes('zsh')) profilePath = resolve(os.homedir(), '.zshrc');
+  else if (shell.includes('bash')) profilePath = resolve(os.homedir(), '.bashrc');
+  else if (shell.includes('fish')) profilePath = resolve(os.homedir(), '.config/fish/config.fish');
+  else profilePath = resolve(os.homedir(), '.profile');
 
-  execSync(`echo '\\n# ha project root\\n${envVar}\\n' >> ${profilePath}`);
+  // Write the export line safely using the Node.js fs API — no shell involved.
+  const envLine = `\n# ha project root\nexport HA_CTL_PROJECT_ROOT="${cwd}"\n`;
+  appendFileSync(profilePath, envLine, 'utf8');
   console.log(`✅ HA_CTL_PROJECT_ROOT set to ${cwd} in ${profilePath}`);
 }
 
 /**
- * Runtime resolution utilities
- */
-/**
- * Check whether a command exists on PATH.
- * @param {string} cmd - Command name, e.g. "pnpm".
- * @returns {boolean}
- */
-export function isCmdAvailable(cmd) {
-  try {
-    if (process.platform === 'win32') {
-      execSync(`where ${cmd}`, { stdio: 'ignore' });
-    } else {
-      execSync(`command -v ${cmd}`, { stdio: 'ignore', shell: '/bin/bash' });
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Print a styled error box and exit the process with status 1.
- * @param {string} message
- */
-export function fatal(message) {
-  const header = '┌──────────────────────────────────────────┐';
-  const title  = '│           ⚠ Runtime Not Found ⚠          │';
-  const sep    = '├──────────────────────────────────────────┤';
-  const body   = `│ ${message.padEnd(40, ' ')} │`;
-  const empty  = '│                                          │';
-  const advise = '│ Please install one of: pnpm, yarn, npm   │';
-  const footer = '└──────────────────────────────────────────┘';
-
-  console.error('\n' + chalk.redBright(header));
-  console.error(chalk.redBright(title));
-  console.error(chalk.redBright(sep));
-  console.error(chalk.redBright(body));
-  console.error(chalk.redBright(empty));
-  console.error(chalk.redBright(advise));
-  console.error(chalk.redBright(footer));
-  process.exit(1);
-}
-
-/**
  * Resolve runtime from env or auto-detect in order pnpm → yarn → npm.
- * Exits with a styled error if none is available.
- * @returns {('pnpm'|'yarn'|'npm')}
+ * Re-exported so the test suite can import it from this module directly.
  */
-export function loadRuntime(checkAvail = isCmdAvailable) {
-  const val = (process.env.RUNTIME || '').toLowerCase();
-  const allowed = new Set(['pnpm', 'yarn', 'npm']);
-  if (val && allowed.has(val)) {
-    if (!checkAvail(val)) fatal(`Selected runtime "${val}" is not installed on your system.`);
-    return val;
-  }
-  const order = ['pnpm', 'yarn', 'npm'];
-  for (const r of order) if (checkAvail(r)) return r;
-  fatal('No supported JavaScript runtime found (pnpm, yarn, npm).');
-}
+export { isCmdAvailable, fatal };
+export const loadRuntime = resolveRuntime;
 
 export function main() {
   const cwd = process.cwd();
   ensurePkgJson(cwd);
   persistProjectRoot(cwd);
 
-  // 2. Link project globally so "ha" command becomes available
+  // Link project globally so "ha" command becomes available
   const runtime = loadRuntime();
   try {
     if (runtime === 'pnpm') {
@@ -127,7 +75,6 @@ export function main() {
       console.log('✅ Project linked globally via npm.');
     } else {
       // yarn: use global add with ABSOLUTE file path. "file:." can break on Yarn v1.
-      // Example result: yarn global add file:/abs/path/to/project
       const absFileSpec = `file:${cwd}`;
       execSync(`yarn global add ${absFileSpec}`, { stdio: 'inherit' });
       console.log('✅ Project linked globally via yarn.');
